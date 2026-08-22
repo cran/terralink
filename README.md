@@ -94,15 +94,15 @@ plot(res_v)
 The TerraLink 1.8 strategies are not interchangeable labels. Each one rewards a different kind of connectivity improvement.
 
 - `largest_single_network`: build one dominant connected backbone.
-- `most_connected_networks`: Most Connected Networks A; maximize total habitat area placed into connected subnetworks.
-- `most_connected_networks_2`: Most Connected Networks B; prioritize high-value joins between existing components, including components that are already subnetworks.
+- `most_connected_networks`: Most Connected Networks B; maximize total habitat area placed into connected subnetworks.
+- `most_connected_networks_2`: Most Connected Networks A; prioritize high-value joins between existing components, including components that are already subnetworks.
 - `landscape_fluidity`: improve movement quality, alternative routing, and bottleneck relief.
 
 In practice:
 
 - use `largest_single_network` when you want one strong consolidated system
-- use `most_connected_networks` when you want broad structural integration by connected subnetwork area
 - use `most_connected_networks_2` when you want pair-value-driven joins between components or subnetworks
+- use `most_connected_networks` when you want broad structural integration by connected subnetwork area
 - use `landscape_fluidity` when movement redundancy and detour relief matter
 
 That distinction matters because structural metrics and functional accessibility metrics capture different ecological processes, so mode choice should follow the planning question rather than habit.

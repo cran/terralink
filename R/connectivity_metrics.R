@@ -3023,7 +3023,8 @@ terralink_optimize_component_merge_plugin_parity_df <- function(
   scale = 1,
   merge_equiv_area = 0,
   merge_equiv_ratio = 0.01,
-  strategy_key = "most_connected_networks"
+  strategy_key = "most_connected_networks",
+  allow_refill = FALSE
 ) {
   budget_limit <- max(as.numeric(budget %||% 0), 0)
   if (budget_limit <= 0 || !is.data.frame(candidates) || nrow(candidates) == 0 || !is.data.frame(patch_df) || nrow(patch_df) < 2) {
@@ -3141,15 +3142,23 @@ terralink_optimize_component_merge_plugin_parity_df <- function(
     for (other in best_item$touched[-1]) uf$union(anchor, other)
   }
 
-  refill <- terralink_bigconnect_refill_df(
-    selected_ids = selected_idx,
-    candidates = candidates,
-    patch_df = patch_df,
-    budget = budget_limit,
-    cost_col = cost_col,
-    length_col = length_col,
-    area_scale = scale
-  )
+  # The QGIS MCN-B selector stops after its connected-area objective pass.
+  # Do not spend leftover budget on redundant/loop links unless a caller
+  # explicitly requests the legacy refill behavior; this keeps the R surface
+  # aligned with the plugin's strategy semantics.
+  refill <- if (isTRUE(allow_refill)) {
+    terralink_bigconnect_refill_df(
+      selected_ids = selected_idx,
+      candidates = candidates,
+      patch_df = patch_df,
+      budget = budget_limit,
+      cost_col = cost_col,
+      length_col = length_col,
+      area_scale = scale
+    )
+  } else {
+    list(selected_ids = selected_idx, redundant_added = 0L)
+  }
   selected_idx <- as.integer(unique(refill$selected_ids %||% selected_idx))
   selected_rows <- lapply(selected_idx, function(idx) candidates[idx, , drop = FALSE])
   objective <- terralink_bigconnect_objective_from_selection_df(selected_rows, patch_df, area_scale = scale)
@@ -3333,7 +3342,8 @@ terralink_optimize_connected_area_plugin_parity_df <- function(
   length_col = "length_metric",
   scale = 1,
   merge_equiv_area = 0,
-  merge_equiv_ratio = 0.01
+  merge_equiv_ratio = 0.01,
+  allow_refill = FALSE
 ) {
   budget_limit <- max(as.numeric(budget %||% 0), 0)
   if (budget_limit <= 0 || !is.data.frame(candidates) || nrow(candidates) == 0 || !is.data.frame(patch_df) || nrow(patch_df) < 2) {
@@ -3440,15 +3450,22 @@ terralink_optimize_connected_area_plugin_parity_df <- function(
     selected_ids <- c(selected_ids, as.integer(canon_by_id[[as.character(canon_id)]]$candidate_index))
   }
 
-  refill <- terralink_bigconnect_refill_df(
-    selected_ids = selected_ids,
-    candidates = candidates,
-    patch_df = patch_df,
-    budget = budget_limit,
-    cost_col = cost_col,
-    length_col = length_col,
-    area_scale = scale
-  )
+  # Keep MCN-B focused on the connected-area solution.  The plugin does not
+  # automatically refill its remaining budget with loops or redundant links;
+  # opt in only for callers that intentionally need the legacy behavior.
+  refill <- if (isTRUE(allow_refill)) {
+    terralink_bigconnect_refill_df(
+      selected_ids = selected_ids,
+      candidates = candidates,
+      patch_df = patch_df,
+      budget = budget_limit,
+      cost_col = cost_col,
+      length_col = length_col,
+      area_scale = scale
+    )
+  } else {
+    list(selected_ids = selected_ids, redundant_added = 0L)
+  }
   selected_ids <- as.integer(unique(refill$selected_ids))
   selected_rows <- lapply(selected_ids, function(idx) candidates[idx, , drop = FALSE])
   objective <- terralink_bigconnect_objective_from_selection_df(selected_rows, patch_df, area_scale = scale)
@@ -3590,6 +3607,26 @@ terralink_optimize_largest_single_network_plugin_parity_df <- function(
     }
     if (!is.finite(best_idx)) break
     if (!commit_candidate(best_idx, "primary")) break
+  }
+
+  # If every candidate is outside the initial seed component, the QGIS LSN
+  # rescue pass still admits the best feasible bridge rather than returning an
+  # empty network. Preserve that safety net for sparse rasterized landscapes.
+  if (length(selected_idx) == 0L && nrow(candidates) > 0L && remaining > 1e-12) {
+    feasible <- which(vapply(seq_len(nrow(candidates)), function(idx) {
+      cand <- candidates[idx, , drop = FALSE]
+      cost <- candidate_cost(cand)
+      is.finite(cost) && cost > 0 && cost <= remaining + 1e-12 &&
+        length(terralink_candidate_patch_ids(cand, valid_node_ids = valid_node_ids)) >= 2L
+    }, logical(1)))
+    if (length(feasible) > 0L) {
+      ord <- order(
+        vapply(feasible, function(idx) candidate_cost(candidates[idx, , drop = FALSE]), numeric(1)),
+        vapply(feasible, function(idx) candidate_length(candidates[idx, , drop = FALSE], 0), numeric(1)),
+        feasible
+      )
+      commit_candidate(feasible[[ord[[1L]]]], "primary")
+    }
   }
 
   repeat {

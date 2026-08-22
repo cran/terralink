@@ -38,11 +38,13 @@ The canonical TerraLink strategies are:
 The three canonical strategies are not just aliases:
 
 - `largest_single_network`: favors one dominant connected backbone
-- `most_connected_networks`: favors broad structural connected area across the landscape
+- `most_connected_networks_2`: Most Connected Networks A; favors pair-value-driven joins between components or subnetworks
+- `most_connected_networks`: Most Connected Networks B; favors broad structural connected area across the landscape
 - `landscape_fluidity`: favors easier movement, route shortening, and reduced bottlenecks
 
 As a rule of thumb:
 
+- choose `most_connected_networks_2` when already connected components should remain eligible for additional valuable joins
 - choose `most_connected_networks` for structural integration
 - choose `largest_single_network` for consolidation
 - choose `landscape_fluidity` for movement quality and redundancy

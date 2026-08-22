@@ -1222,7 +1222,9 @@ build_raster_candidates <- function(
     connectivity = patch_connectivity,
     max_search_distance = max_search_distance_px,
     min_corridor_width = min_corridor_width_px,
-    max_seeds_per_pair = 8L
+    # Match the QGIS terminal-pair search budget so a low-cost valid bridge
+    # is not hidden behind the first few raster boundary seeds.
+    max_seeds_per_pair = 25L
   )
 
   allowed_pairs <- NULL
@@ -1366,7 +1368,10 @@ build_raster_candidates <- function(
       length_map <- as.numeric(route$cost) * pixel_size
       if (!is.finite(length_map) || length_map <= 0) length_map <- as.numeric(seeds$d[[si]]) * pixel_size
       area_px <- as.numeric(length(buffered))
-      if (!terralink_raster_endpoint_area_guard_ok(p1, p2, area_px, size_by_patch)) next
+      # Keep geometrically feasible candidates in the pool even when their
+      # buffered cost is larger than one endpoint patch. The QGIS backend
+      # applies this endpoint-area guard after optimization; applying it here
+      # would discard valid alternatives before LSN/MCN can compare them.
       s1 <- size_by_patch[[as.character(p1)]]
       s2 <- size_by_patch[[as.character(p2)]]
       roi <- sqrt(max(0, s1) * max(0, s2)) / max(area_px, 1e-6)

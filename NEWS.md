@@ -1,3 +1,16 @@
+# terralink 1.8.2
+
+- Harmonized MCN-B leftover-budget behavior with the QGIS 1.8.2 selector: the
+  connected-area pass does not silently add loops or redundant links unless a
+  caller explicitly opts into the legacy refill argument.
+- Kept vector obstacle admission and route validation explicit while preserving
+  the existing routing/scoring strategy.
+- Rejected blocked straight-line fallbacks that would create multipart links
+  across a full-extent barrier, while retaining obstacle-aware detours through
+  genuine passable gaps.
+- Deferred the raster endpoint-area guard until after optimization and aligned
+  the terminal-pair seed cap with the QGIS candidate search.
+
 # terralink 1.8.0
 
 - Aligned the R package release version with the current TerraLink 1.8 QGIS

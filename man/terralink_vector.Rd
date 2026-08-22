@@ -47,8 +47,8 @@ A reasonable starting point is 5--20 percent of your total patch area.}
 
 \item{strategy}{Character string selecting the optimization objective.
 One of \code{"most_connected_networks"} (default; Most Connected
-Networks A, maximizes total structurally connected habitat area),
-\code{"most_connected_networks_2"} (Most Connected Networks B,
+Networks B, maximizes total structurally connected habitat area),
+\code{"most_connected_networks_2"} (Most Connected Networks A,
 prioritizes high-value joins between existing components),
 \code{"largest_single_network"} (maximizes the single largest connected
 component), or \code{"landscape_fluidity"} (maximizes ease of movement

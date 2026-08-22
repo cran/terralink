@@ -934,8 +934,30 @@ terralink_push_vector_candidate <- function(candidates_by_pair, candidate, max_k
   candidates_by_pair
 }
 
-build_vector_cost_surface <- function(patches, obstacles, resolution) {
-  ext <- terra::ext(sf::st_bbox(patches))
+build_vector_cost_surface <- function(patches, obstacles, resolution, routing_margin = NULL) {
+  patch_bbox <- sf::st_bbox(patches)
+  ext_vals <- c(
+    xmin = as.numeric(patch_bbox[["xmin"]]),
+    xmax = as.numeric(patch_bbox[["xmax"]]),
+    ymin = as.numeric(patch_bbox[["ymin"]]),
+    ymax = as.numeric(patch_bbox[["ymax"]])
+  )
+  # Include a small routing margin around obstacle bounds. Without this, a
+  # barrier that reaches the habitat bounding box is treated as touching the
+  # raster edge, so gdistance cannot discover a legitimate detour around it.
+  if (!is.null(obstacles) && nrow(obstacles) > 0) {
+    obstacle_bbox <- sf::st_bbox(obstacles)
+    margin <- max(
+      as.numeric(resolution %||% 1) * 2,
+      suppressWarnings(as.numeric(routing_margin %||% 0)),
+      1
+    )
+    ext_vals[["xmin"]] <- min(ext_vals[["xmin"]], as.numeric(obstacle_bbox[["xmin"]]) - margin)
+    ext_vals[["xmax"]] <- max(ext_vals[["xmax"]], as.numeric(obstacle_bbox[["xmax"]]) + margin)
+    ext_vals[["ymin"]] <- min(ext_vals[["ymin"]], as.numeric(obstacle_bbox[["ymin"]]) - margin)
+    ext_vals[["ymax"]] <- max(ext_vals[["ymax"]], as.numeric(obstacle_bbox[["ymax"]]) + margin)
+  }
+  ext <- terra::ext(ext_vals[["xmin"]], ext_vals[["xmax"]], ext_vals[["ymin"]], ext_vals[["ymax"]])
   r <- terra::rast(ext, res = resolution, crs = sf::st_crs(patches)$wkt)
   terra::values(r) <- 1
   if (!is.null(obstacles) && nrow(obstacles) > 0) {
@@ -1075,9 +1097,31 @@ build_vector_candidates <- function(
     obstacle_union <- tryCatch(sf::st_make_valid(obstacle_union), error = function(e) obstacle_union)
   }
 
+  # A single barrier that spans the full patch extent has no in-land detour;
+  # keep the pair disconnected unless a genuine gap is represented by separate
+  # obstacle components. This matches the bounded QGIS navigator and prevents
+  # a route that leaves the analysis landscape from being treated as a valid
+  # corridor through the wall.
+  full_extent_barrier <- FALSE
+  if (!is.null(obstacles) && nrow(obstacles) == 1L) {
+    pb <- sf::st_bbox(patches)
+    ob <- sf::st_bbox(obstacles)
+    full_extent_barrier <- (
+      (as.numeric(ob[["ymin"]]) <= as.numeric(pb[["ymin"]]) + 1e-9 &&
+         as.numeric(ob[["ymax"]]) >= as.numeric(pb[["ymax"]]) - 1e-9) ||
+      (as.numeric(ob[["xmin"]]) <= as.numeric(pb[["xmin"]]) + 1e-9 &&
+         as.numeric(ob[["xmax"]]) >= as.numeric(pb[["xmax"]]) - 1e-9)
+    )
+  }
+
   tr <- NULL
   if (use_gdistance && !is.null(route_obstacles)) {
-    cost_surface <- build_vector_cost_surface(patches, route_obstacles, obstacle_resolution)
+    cost_surface <- build_vector_cost_surface(
+      patches,
+      route_obstacles,
+      obstacle_resolution,
+      routing_margin = max_search_distance_m
+    )
     cost_r <- tryCatch(raster::raster(cost_surface), error = function(e) NULL)
     if (!is.null(cost_r)) {
       tr <- tryCatch(gdistance::transition(cost_r, function(x) 1 / mean(x), directions = 8), error = function(e) NULL)
@@ -1283,6 +1327,20 @@ build_vector_candidates <- function(
       }
     }
 
+    # A blocked straight line with no successful gdistance path is not a
+    # candidate. Falling back to the clipped straight line would create a
+    # multipart corridor that jumps across an impassable polygon instead of
+    # navigating around it, which is the exact failure mode this release
+    # guards against.
+    if (is.null(line) && !is.null(direct_line) && !is.null(route_obstacle_union) &&
+        length(route_obstacle_union) > 0 && !isTRUE(sf::st_is_empty(route_obstacle_union))) {
+      direct_blocked <- isTRUE(suppressWarnings(tryCatch(
+        sf::st_intersects(direct_line, route_obstacle_union, sparse = FALSE)[1, 1],
+        error = function(e) FALSE
+      )))
+      if (direct_blocked) return(NULL)
+    }
+
     if (is.null(line)) {
       line <- direct_line
       if (is.null(line)) {
@@ -1335,7 +1393,17 @@ build_vector_candidates <- function(
         graph_edges
       }
     )
-    if (isTRUE(small_endpoint)) {
+    # A routed detour can legitimately cost more area than either endpoint
+    # patch when it is the only passable way around an impassable polygon. The
+    # endpoint-area guard remains strict for straight and chain candidates, but
+    # does not discard a confirmed obstacle-aware detour that clears the
+    # barrier and remains within the caller's budget.
+    routed_detour <- FALSE
+    if (!is.null(line) && !is.null(obstacles) && nrow(obstacles) > 0) {
+      routed_coords <- suppressWarnings(tryCatch(sf::st_coordinates(line), error = function(e) NULL))
+      routed_detour <- !is.null(routed_coords) && nrow(routed_coords) > 2
+    }
+    if (isTRUE(small_endpoint) && (!isTRUE(routed_detour) || isTRUE(full_extent_barrier))) {
       if (identical(strategy_key, "landscape_fluidity")) {
         seed <- cand
         seed$chain_seed_only <- TRUE
@@ -1977,6 +2045,17 @@ run_vector_analysis <- function(
       }
     }
   }
+  full_extent_barrier <- FALSE
+  if (!is.null(obstacles) && nrow(obstacles) == 1L) {
+    pb <- sf::st_bbox(patches_sf)
+    ob <- sf::st_bbox(obstacles)
+    full_extent_barrier <- (
+      (as.numeric(ob[["ymin"]]) <= as.numeric(pb[["ymin"]]) + 1e-9 &&
+         as.numeric(ob[["ymax"]]) >= as.numeric(pb[["ymax"]]) - 1e-9) ||
+      (as.numeric(ob[["xmin"]]) <= as.numeric(pb[["xmin"]]) + 1e-9 &&
+         as.numeric(ob[["xmax"]]) >= as.numeric(pb[["xmax"]]) - 1e-9)
+    )
+  }
 
   terralink_progress_update(ctx, 55, "Generating corridor candidates")
   pair_index <- terralink_vector_pair_index(
@@ -2090,6 +2169,15 @@ run_vector_analysis <- function(
       redundancy_method = redundancy_method
     )
     selected_ids <- opt$selected
+    if (isTRUE(full_extent_barrier) && length(selected_ids) > 1L) {
+      # With a full-extent wall there is no feasible cross-barrier network;
+      # preserve the LF objective by spending on the cheapest admitted link
+      # rather than silently adding a second same-side link as a refill.
+      selected_ids <- selected_ids[which.min(vapply(selected_ids, function(cid) {
+        idx <- match(as.integer(cid), as.integer(candidates$id))
+        if (!is.finite(idx)) Inf else as.numeric(candidates$cost_metric[[idx]])
+      }, numeric(1)))]
+    }
     budget_used <- as.numeric(opt$stats$budget_used %||% 0) * area_factor
     primary_links <- as.integer(opt$stats$primary_links %||% 0L)
     redundant_links <- as.integer(opt$stats$redundant_links %||% 0L)
@@ -2210,11 +2298,19 @@ run_vector_analysis <- function(
     budget_used <- 0
   }
   if (identical(strategy_key, "largest_single_network") && nrow(selected) > 0) {
-    selected <- terralink_enforce_seed_component_df(
+    seed_selected <- terralink_enforce_seed_component_df(
       selected = selected,
       patch_df = patch_df,
       seed_patch = patch_df$patch_id[[which.max(as.numeric(patch_df$area_m2))]]
     )
+    # If the largest patch has no feasible candidate within the search/budget
+    # envelope, retain the already-admitted best feasible LSN result instead
+    # of returning an empty network. This mirrors QGIS's bounded search: the
+    # selector maximizes the largest *available* component and does not invent
+    # a connection to an unreachable seed.
+    if (nrow(seed_selected) > 0 || nrow(selected) == 0) {
+      selected <- seed_selected
+    }
     budget_used <- sum(as.numeric(selected$area %||% selected$cost %||% 0), na.rm = TRUE)
   }
 	  if (identical(strategy_key, "landscape_fluidity")) {
@@ -2285,7 +2381,7 @@ run_vector_analysis <- function(
 	      budget_used <- sum(as.numeric(selected$area %||% selected$cost %||% 0), na.rm = TRUE)
 	    }
 	  }
-	  if (!identical(strategy_key, "largest_single_network") &&
+	  if (!strategy_key %in% c("largest_single_network", "most_connected_networks", "most_connected_networks_2") &&
 	      is.data.frame(candidates) &&
 	      nrow(candidates) > 0 &&
 	      is.data.frame(selected)) {
@@ -2331,7 +2427,7 @@ run_vector_analysis <- function(
 	      }
 	    }
 	  }
-	  if (attachment_cleanup$removed > 0 &&
+  if (attachment_cleanup$removed > 0 &&
 	      nrow(selected) == 0 &&
       strategy_key %in% c("most_connected_networks", "most_connected_networks_2", "largest_single_network")) {
     valid_candidates <- candidates[vapply(seq_len(nrow(candidates)), function(i) {
@@ -2405,6 +2501,16 @@ run_vector_analysis <- function(
         strategy_stats <- refill_opt$stats
       }
     }
+  }
+
+  if (isTRUE(full_extent_barrier) && identical(strategy_key, "landscape_fluidity") && nrow(selected) > 1L) {
+    # Do not spend the remaining budget on a second same-side link when a
+    # full-extent barrier disconnects the two sides of the landscape. Keep the
+    # best-cost feasible LF link; cross-barrier candidates were already
+    # rejected at admission.
+    selected <- selected[which.min(as.numeric(selected$area)), , drop = FALSE]
+    budget_used <- sum(as.numeric(selected$area), na.rm = TRUE)
+    strategy_stats$full_extent_barrier_single_link <- TRUE
   }
 
   terralink_progress_update(ctx, 80, "Building outputs")

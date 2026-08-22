@@ -1,6 +1,6 @@
 Package: terralink
 Title: Connectivity Corridor Optimization for Raster and Vector Data
-Version: 1.8.0
+Version: 1.8.2
 Authors@R: 
     c(
       person(
@@ -33,9 +33,9 @@ Suggests: gdistance, ggplot2, knitr, lwgeom, raster, rmarkdown, sp,
 Config/testthat/edition: 3
 VignetteBuilder: knitr
 NeedsCompilation: no
-Packaged: 2026-05-06 19:05:15 UTC; benbishop
+Packaged: 2026-08-22 00:24:14 UTC; benbishop
 Author: Benjamin Bishop [aut, cre],
   SORUS Consulting LLC [fnd, cph]
 Maintainer: Benjamin Bishop <benjamin.bishop@sorusconsultingllc.com>
 Repository: CRAN
-Date/Publication: 2026-05-12 17:50:02 UTC
+Date/Publication: 2026-08-22 02:40:02 UTC

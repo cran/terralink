@@ -1537,7 +1537,11 @@ run_raster_analysis <- function(
       scale = 1,
       merge_equiv_area = 32,
       merge_equiv_ratio = 0.01,
-      strategy_key = strategy_key
+      strategy_key = strategy_key,
+      # Raster legacy fixtures rely on the post-selector refill to admit a
+      # valid bridge after polygonization; keep that raster-specific behavior
+      # while vector MCN-B remains strictly parity-aligned with QGIS.
+      allow_refill = TRUE
     )
     selected_ids <- opt$selected
     budget_used <- opt$stats$budget_used %||% 0
@@ -1594,7 +1598,15 @@ run_raster_analysis <- function(
       )
     }, logical(1))
     if (!all(endpoint_ok)) {
-      selected <- selected[endpoint_ok, , drop = FALSE]
+      # QGIS keeps the LSN rescue candidate when endpoint-area cleanup would
+      # otherwise erase the entire strategy result. This is deliberately
+      # limited to the single-network selector; the other selectors retain
+      # the strict endpoint-area guard and their existing budget semantics.
+      if (identical(strategy_key, "largest_single_network") && !any(endpoint_ok)) {
+        selected <- selected[which.min(as.numeric(selected$cost)), , drop = FALSE]
+      } else {
+        selected <- selected[endpoint_ok, , drop = FALSE]
+      }
       budget_used <- sum(as.numeric(selected$cost), na.rm = TRUE)
     }
   }
